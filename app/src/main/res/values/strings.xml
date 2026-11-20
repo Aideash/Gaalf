@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name" translatable="false">Gaalf</string>
+    <string name="hub_subtitle">Multidimensional Links of the Sun-Storm Sanctum</string>
+    <string name="action_back">Back</string>
+    <string name="action_strike">STRIKE</string>
+    <string name="action_reset_hole">Reset hole</string>
+    <string name="action_replay">Replay hole</string>
+    <string name="action_next_hole">Next dimension</string>
+    <string name="action_hub">Sanctum</string>
+    <string name="label_par">Par %1$d</string>
+    <string name="label_strokes">Strokes %1$d</string>
+    <string name="label_best_strokes">Best %1$d</string>
+    <string name="label_unplayed">Unplayed</string>
+    <string name="label_power">Power %1$d%%</string>
+    <string name="label_distance_to_cup">To cup %1$.1f m</string>
+    <string name="label_miss_offset">Slice Δ⊥ %1$.1f m</string>
+    <string name="label_in_plane">In slice plane</string>
+    <string name="label_water_penalty">Storm channel penalty (+1 stroke)</string>
+    <string name="label_hole_complete">Sanctum Claimed</string>
+</resources>

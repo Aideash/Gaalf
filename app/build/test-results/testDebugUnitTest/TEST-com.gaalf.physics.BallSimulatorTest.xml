@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.gaalf.physics.BallSimulatorTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-11-20T18:29:01.215Z" hostname="ASHAFER02LM" time="0.003">
+  <properties/>
+  <testcase name="excessSpeedSkipsPastCupWhileGentleShotCaptures" classname="com.gaalf.physics.BallSimulatorTest" time="0.002"/>
+  <testcase name="oneDimensionalShotRollsWithFrictionAndBankOffMonolith" classname="com.gaalf.physics.BallSimulatorTest" time="0.001"/>
+  <testcase name="waterHazardResetsBallToLastSafeLie" classname="com.gaalf.physics.BallSimulatorTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
