@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,13 +55,35 @@ import com.gaalf.theme.LimestoneText
 import com.gaalf.theme.ObsidianBg
 import com.gaalf.theme.SunGold
 
+internal data class SlotHolePresentation(
+  val hole: HolePlayState,
+  val isInteractive: Boolean,
+)
+
+internal fun resolveSlotHolePresentation(
+  slotCourseId: String,
+  liveHole: HolePlayState?,
+  cachedHole: HolePlayState?,
+): SlotHolePresentation? =
+  when {
+    liveHole != null && liveHole.course.id == slotCourseId ->
+      SlotHolePresentation(hole = liveHole, isInteractive = true)
+    cachedHole != null && cachedHole.course.id == slotCourseId ->
+      SlotHolePresentation(hole = cachedHole, isInteractive = false)
+    else -> null
+  }
+
+private class HoleStateCache(
+  var value: HolePlayState? = null,
+)
+
 @Composable
 fun GaalfApp(
   viewModel: GameViewModel = viewModel(),
 ) {
   val uiState by viewModel.uiState.collectAsState()
 
-  BackHandler(enabled = uiState.activeCourse != null) {
+  BackHandler(enabled = uiState.activeHole != null) {
     viewModel.returnToHub()
   }
 
@@ -69,22 +92,34 @@ fun GaalfApp(
     color = ObsidianBg,
   ) {
     AnimatedContent(
-      targetState = uiState.activeCourse,
+      targetState = uiState.activeHole?.course?.id,
       transitionSpec = { fadeIn() togetherWith fadeOut() },
       label = "gaalfScreen",
-    ) { activeCourse ->
-      if (activeCourse == null) {
+    ) { courseId ->
+      if (courseId == null) {
         SanctumHubScreen(
           courses = uiState.courses,
           bestScores = uiState.bestScores,
           onSelectCourse = { viewModel.openCourse(it.id) },
         )
       } else {
+        val holeCache = remember(courseId) { HoleStateCache() }
+        val liveHole = uiState.activeHole
+        if (liveHole != null && liveHole.course.id == courseId) {
+          holeCache.value = liveHole
+        }
+        val presentation =
+          resolveSlotHolePresentation(
+            slotCourseId = courseId,
+            liveHole = liveHole,
+            cachedHole = holeCache.value,
+          ) ?: return@AnimatedContent
+        val interactive = presentation.isInteractive
         HolePlayScreen(
-          uiState = uiState,
-          course = activeCourse,
-          onBack = viewModel::returnToHub,
-          onReset = viewModel::resetHole,
+          hole = presentation.hole,
+          interactive = interactive,
+          onBack = { if (interactive) viewModel.returnToHub() },
+          onReset = { if (interactive) viewModel.resetHole() },
           onSelectClub = viewModel::selectClub,
           onPowerChange = viewModel::setPower,
           onToggleDirection1D2D = viewModel::toggleDirection1D2D,
@@ -92,7 +127,7 @@ fun GaalfApp(
           onSteer4D = viewModel::steer4D,
           onAlignToCup = viewModel::alignTowardCup,
           onStrike = viewModel::strike,
-          onNextHole = viewModel::openNextCourse,
+          onNextHole = { if (interactive) viewModel.openNextCourse() },
         )
       }
     }
@@ -205,8 +240,8 @@ private fun CourseCard(
 
 @Composable
 private fun HolePlayScreen(
-  uiState: GameUiState,
-  course: CourseDefinition,
+  hole: HolePlayState,
+  interactive: Boolean,
   onBack: () -> Unit,
   onReset: () -> Unit,
   onSelectClub: (com.gaalf.golf.Club) -> Unit,
@@ -218,9 +253,10 @@ private fun HolePlayScreen(
   onStrike: () -> Unit,
   onNextHole: () -> Unit,
 ) {
-  val sim = uiState.simState ?: return
-  val slice = uiState.sliceSample ?: return
-  val score = uiState.score ?: HoleScoreState(course.id, course.par)
+  val course = hole.course
+  val sim = hole.simState
+  val slice = hole.sliceSample
+  val score = hole.score
   val ballH = sim.position.horizontalPart(course.dimension)
   val distToCup = ballH.distanceTo(course.cupHorizontal)
 
@@ -239,7 +275,7 @@ private fun HolePlayScreen(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      IconButton(onClick = onBack) {
+      IconButton(onClick = onBack, enabled = interactive) {
         Icon(
           imageVector = Icons.AutoMirrored.Filled.ArrowBack,
           contentDescription = "Back",
@@ -260,7 +296,7 @@ private fun HolePlayScreen(
           color = LimestoneMuted,
         )
       }
-      IconButton(onClick = onReset) {
+      IconButton(onClick = onReset, enabled = interactive) {
         Icon(
           imageVector = Icons.Filled.Refresh,
           contentDescription = "Reset hole",
@@ -270,7 +306,7 @@ private fun HolePlayScreen(
     }
 
     // Status banner (e.g., water penalty)
-    uiState.statusBanner?.let { banner ->
+    hole.statusBanner?.let { banner ->
       Text(
         text = banner,
         style = MaterialTheme.typography.labelMedium,
@@ -294,15 +330,16 @@ private fun HolePlayScreen(
       SliceViewport(
         course = course,
         slice = slice,
-        previewArc = uiState.previewArc,
-        shotTrail = uiState.projectedTrail,
+        previewArc = hole.previewArc,
+        shotTrail = hole.projectedTrail,
         modifier = Modifier.fillMaxSize(),
       )
 
-      if (uiState.isHoleComplete) {
+      if (hole.isHoleComplete) {
         HoleCompleteOverlay(
           course = course,
           score = score,
+          interactive = interactive,
           onReplay = onReset,
           onNextHole = onNextHole,
           onHub = onBack,
@@ -315,11 +352,11 @@ private fun HolePlayScreen(
     AimingControlsPanel(
       course = course,
       ballHorizontal = ballH,
-      aim = uiState.aim,
+      aim = hole.aim,
       cupProjection = slice.cupProjection,
-      selectedClub = uiState.selectedClub,
-      powerFraction = uiState.powerFraction,
-      enabled = uiState.isAiming,
+      selectedClub = hole.selectedClub,
+      powerFraction = hole.powerFraction,
+      enabled = interactive && hole.isAiming,
       onSelectClub = onSelectClub,
       onPowerChange = onPowerChange,
       onToggleDirection1D2D = onToggleDirection1D2D,
@@ -335,6 +372,7 @@ private fun HolePlayScreen(
 private fun HoleCompleteOverlay(
   course: CourseDefinition,
   score: HoleScoreState,
+  interactive: Boolean,
   onReplay: () -> Unit,
   onNextHole: () -> Unit,
   onHub: () -> Unit,
@@ -372,18 +410,21 @@ private fun HoleCompleteOverlay(
     ) {
       OutlinedButton(
         onClick = onHub,
+        enabled = interactive,
         modifier = Modifier.weight(1f),
       ) {
         Text("Sanctum")
       }
       OutlinedButton(
         onClick = onReplay,
+        enabled = interactive,
         modifier = Modifier.weight(1f),
       ) {
         Text("Replay")
       }
       Button(
         onClick = onNextHole,
+        enabled = interactive,
         colors =
           ButtonDefaults.buttonColors(
             containerColor = SunGold,

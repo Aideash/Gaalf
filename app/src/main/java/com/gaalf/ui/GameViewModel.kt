@@ -25,31 +25,44 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-data class GameUiState(
-  val courses: List<CourseDefinition> = FirstSliceCourses.all,
-  val activeCourse: CourseDefinition? = null,
-  val bestScores: Map<String, Int> = emptyMap(),
+data class HolePlayState(
+  val course: CourseDefinition,
   val viewMode: ViewMode = ViewMode.SliceView,
-  val simState: BallSimulationState? = null,
-  val sliceSample: SliceSample? = null,
-  val aim: AimDirection = AimDirection.defaultForWorldDimension(2),
-  val selectedClub: Club = Club.Iron5,
-  val powerFraction: Float = 0.65f,
-  val previewArc: List<ProjectedTrailPoint> = emptyList(),
-  val shotTrail: List<VecN> = emptyList(),
-  val projectedTrail: List<ProjectedTrailPoint> = emptyList(),
-  val score: HoleScoreState? = null,
+  val simState: BallSimulationState,
+  val sliceSample: SliceSample,
+  val aim: AimDirection,
+  val selectedClub: Club,
+  val powerFraction: Float,
+  val previewArc: List<ProjectedTrailPoint>,
+  val shotTrail: List<VecN>,
+  val projectedTrail: List<ProjectedTrailPoint>,
+  val score: HoleScoreState,
   val statusBanner: String? = null,
 ) {
+  init {
+    require(simState.position.size == course.dimension) {
+      "simState dimension ${simState.position.size} does not match course dimension ${course.dimension}"
+    }
+    require(aim.horizontalDimension == course.horizontalDimension) {
+      "aim horizontalDimension ${aim.horizontalDimension} does not match course horizontalDimension ${course.horizontalDimension}"
+    }
+  }
+
   val isAiming: Boolean
-    get() = simState != null && simState.outcome != SimulationOutcome.InFlight && !(score?.completed ?: false)
+    get() = simState.outcome != SimulationOutcome.InFlight && !score.completed
 
   val isInFlight: Boolean
-    get() = simState?.outcome == SimulationOutcome.InFlight
+    get() = simState.outcome == SimulationOutcome.InFlight
 
   val isHoleComplete: Boolean
-    get() = score?.completed == true
+    get() = score.completed
 }
+
+data class GameUiState(
+  val courses: List<CourseDefinition> = FirstSliceCourses.all,
+  val bestScores: Map<String, Int> = emptyMap(),
+  val activeHole: HolePlayState? = null,
+)
 
 class GameViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(GameUiState())
@@ -63,12 +76,9 @@ class GameViewModel : ViewModel() {
     val initSim = BallSimulator.initialState(course)
     val defaultClub = if (course.dimension == 1) Club.Iron5 else Club.Driver
     val startAim = course.defaultAim
-    val baseState =
-      GameUiState(
-        courses = _uiState.value.courses,
-        activeCourse = course,
-        bestScores = _uiState.value.bestScores,
-        viewMode = ViewMode.SliceView,
+    val baseHole =
+      buildHolePlayState(
+        course = course,
         simState = initSim,
         aim = startAim,
         selectedClub = defaultClub,
@@ -77,32 +87,21 @@ class GameViewModel : ViewModel() {
         score = HoleScoreState(courseId = course.id, par = course.par),
         statusBanner = null,
       )
-    _uiState.value = recomputeProjections(baseState)
+    _uiState.update { it.copy(activeHole = baseHole) }
   }
 
   fun returnToHub() {
     flightJob?.cancel()
-    _uiState.update {
-      it.copy(
-        activeCourse = null,
-        simState = null,
-        sliceSample = null,
-        previewArc = emptyList(),
-        shotTrail = emptyList(),
-        projectedTrail = emptyList(),
-        score = null,
-        statusBanner = null,
-      )
-    }
+    _uiState.update { it.copy(activeHole = null) }
   }
 
   fun resetHole() {
-    val active = _uiState.value.activeCourse ?: return
+    val active = _uiState.value.activeHole?.course ?: return
     openCourse(active.id)
   }
 
   fun openNextCourse() {
-    val current = _uiState.value.activeCourse ?: return
+    val current = _uiState.value.activeHole?.course ?: return
     val list = _uiState.value.courses
     val idx = list.indexOfFirst { it.id == current.id }
     val next = list.getOrNull(idx + 1)
@@ -114,87 +113,87 @@ class GameViewModel : ViewModel() {
   }
 
   fun selectClub(club: Club) {
-    _uiState.update { state ->
-      if (!state.isAiming) return@update state
-      recomputeProjections(state.copy(selectedClub = club, statusBanner = null))
+    updateActiveHole { hole ->
+      if (!hole.isAiming) return@updateActiveHole hole
+      recomputeProjections(hole.copy(selectedClub = club, statusBanner = null))
     }
   }
 
   fun setPower(powerFraction: Float) {
     val clamped = powerFraction.coerceIn(0.08f, 1.0f)
-    _uiState.update { state ->
-      if (!state.isAiming) return@update state
-      recomputeProjections(state.copy(powerFraction = clamped))
+    updateActiveHole { hole ->
+      if (!hole.isAiming) return@updateActiveHole hole
+      recomputeProjections(hole.copy(powerFraction = clamped))
     }
   }
 
   fun toggleDirection1D2D() {
-    _uiState.update { state ->
-      if (!state.isAiming) return@update state
-      recomputeProjections(state.copy(aim = state.aim.flipped()))
+    updateActiveHole { hole ->
+      if (!hole.isAiming) return@updateActiveHole hole
+      recomputeProjections(hole.copy(aim = hole.aim.flipped()))
     }
   }
 
   fun setAzimuth3D(thetaRad: Double) {
-    _uiState.update { state ->
-      val course = state.activeCourse ?: return@update state
-      if (!state.isAiming || course.dimension < 3) return@update state
+    updateActiveHole { hole ->
+      if (!hole.isAiming || hole.course.dimension < 3) return@updateActiveHole hole
       val nextAim =
-        if (course.dimension == 3) {
+        if (hole.course.dimension == 3) {
           AimDirection.fromAzimuth2D(thetaRad)
         } else {
-          AimDirection.fromSpherical3D(thetaRad, state.aim.hyperAngleRad)
+          AimDirection.fromSpherical3D(thetaRad, hole.aim.hyperAngleRad)
         }
-      recomputeProjections(state.copy(aim = nextAim))
+      recomputeProjections(hole.copy(aim = nextAim))
     }
   }
 
   fun steer4D(deltaAzimuthRad: Double, deltaHyperRad: Double) {
-    _uiState.update { state ->
-      val course = state.activeCourse ?: return@update state
-      if (!state.isAiming || course.dimension < 4) return@update state
-      val nextAim = state.aim.steered4D(deltaAzimuthRad, deltaHyperRad)
-      recomputeProjections(state.copy(aim = nextAim))
+    updateActiveHole { hole ->
+      if (!hole.isAiming || hole.course.dimension < 4) return@updateActiveHole hole
+      val nextAim = hole.aim.steered4D(deltaAzimuthRad, deltaHyperRad)
+      recomputeProjections(hole.copy(aim = nextAim))
     }
   }
 
   fun alignTowardCup() {
-    _uiState.update { state ->
-      val course = state.activeCourse ?: return@update state
-      val sim = state.simState ?: return@update state
-      if (!state.isAiming) return@update state
-      val ballH = sim.position.horizontalPart(course.dimension)
-      val nextAim = AimDirection.towards(course.cupHorizontal - ballH)
-      recomputeProjections(state.copy(aim = nextAim))
+    updateActiveHole { hole ->
+      if (!hole.isAiming) return@updateActiveHole hole
+      val ballH = hole.simState.position.horizontalPart(hole.course.dimension)
+      val nextAim = AimDirection.towards(hole.course.cupHorizontal - ballH)
+      recomputeProjections(hole.copy(aim = nextAim))
     }
   }
 
   fun strike() {
-    val snapshot = _uiState.value
-    val course = snapshot.activeCourse ?: return
-    val sim = snapshot.simState ?: return
-    val currentScore = snapshot.score ?: return
-    if (!snapshot.isAiming) return
+    val hole = _uiState.value.activeHole ?: return
+    if (!hole.isAiming) return
+    val course = hole.course
+    val sim = hole.simState
 
     flightJob?.cancel()
     val shot =
-      snapshot.selectedClub.toLaunchSpec(
-        aim = snapshot.aim,
-        powerFraction = snapshot.powerFraction,
+      hole.selectedClub.toLaunchSpec(
+        aim = hole.aim,
+        powerFraction = hole.powerFraction,
         lieSurface = sim.currentSurface,
         totalDimension = course.dimension,
       )
     val launched = BallSimulator.launchState(course, sim.position, shot)
-    val nextScore = currentScore.copy(strokes = currentScore.strokes + 1)
+    val nextScore = hole.score.copy(strokes = hole.score.strokes + 1)
 
     _uiState.update { state ->
-      recomputeProjections(
-        state.copy(
-          simState = launched,
-          score = nextScore,
-          shotTrail = listOf(launched.position),
-          statusBanner = null,
-        ),
+      val currentHole = state.activeHole
+      if (currentHole == null || currentHole.course.id != course.id) return@update state
+      state.copy(
+        activeHole =
+          recomputeProjections(
+            currentHole.copy(
+              simState = launched,
+              score = nextScore,
+              shotTrail = listOf(launched.position),
+              statusBanner = null,
+            ),
+          ),
       )
     }
 
@@ -204,48 +203,48 @@ class GameViewModel : ViewModel() {
         var tick = 0
         while (isActive) {
           delay(16L)
-          val currState = _uiState.value
-          val activeCourse = currState.activeCourse ?: break
-          val currSim = currState.simState ?: break
+          val currHole = _uiState.value.activeHole ?: break
+          if (currHole.course.id != course.id) break
+          val currSim = currHole.simState
           if (currSim.outcome != SimulationOutcome.InFlight) break
 
-          val stepped = BallSimulator.step(activeCourse, currSim, frameSec)
+          val stepped = BallSimulator.step(course, currSim, frameSec)
           tick++
           val updatedTrail =
             if (tick % 2 == 0 || stepped.outcome != SimulationOutcome.InFlight) {
-              (currState.shotTrail + stepped.position).takeLast(140)
+              (currHole.shotTrail + stepped.position).takeLast(140)
             } else {
-              currState.shotTrail
+              currHole.shotTrail
             }
 
           when (stepped.outcome) {
             SimulationOutcome.InFlight -> {
-              _uiState.update { s ->
+              updateActiveHoleForCourse(course.id) { h ->
                 recomputeProjections(
-                  s.copy(simState = stepped, shotTrail = updatedTrail),
+                  h.copy(simState = stepped, shotTrail = updatedTrail),
                 )
               }
             }
             SimulationOutcome.AtRest -> {
-              val ballH = stepped.position.horizontalPart(activeCourse.dimension)
+              val ballH = stepped.position.horizontalPart(course.dimension)
               val nextAim =
-                if (activeCourse.dimension >= 2) {
-                  val toCup = activeCourse.cupHorizontal - ballH
-                  if (toCup.norm() > 0.2) AimDirection.towards(toCup) else currState.aim
+                if (course.dimension >= 2) {
+                  val toCup = course.cupHorizontal - ballH
+                  if (toCup.norm() > 0.2) AimDirection.towards(toCup) else currHole.aim
                 } else {
-                  currState.aim
+                  currHole.aim
                 }
               val settled = stepped.copy(lastSafePosition = stepped.position)
-              val distToCup = ballH.distanceTo(activeCourse.cupHorizontal)
+              val distToCup = ballH.distanceTo(course.cupHorizontal)
               val autoClub =
                 when {
                   distToCup < 7.0 -> Club.Putter
-                  currState.selectedClub == Club.Driver -> Club.Iron5
-                  else -> currState.selectedClub
+                  currHole.selectedClub == Club.Driver -> Club.Iron5
+                  else -> currHole.selectedClub
                 }
-              _uiState.update { s ->
+              updateActiveHoleForCourse(course.id) { h ->
                 recomputeProjections(
-                  s.copy(
+                  h.copy(
                     simState = settled,
                     aim = nextAim,
                     selectedClub = autoClub,
@@ -267,17 +266,15 @@ class GameViewModel : ViewModel() {
                   position = stepped.lastSafePosition,
                   outcome = SimulationOutcome.AtRest,
                   currentSurface =
-                    activeCourse.terrain.surfaceAt(
-                      stepped.lastSafePosition.horizontalPart(activeCourse.dimension),
+                    course.terrain.surfaceAt(
+                      stepped.lastSafePosition.horizontalPart(course.dimension),
                     ),
                 )
-              val penalizedScore =
-                currState.score?.let {
-                  it.copy(strokes = it.strokes + 1, penalties = it.penalties + 1)
-                }
-              _uiState.update { s ->
+              updateActiveHoleForCourse(course.id) { h ->
+                val penalizedScore =
+                  h.score.copy(strokes = h.score.strokes + 1, penalties = h.score.penalties + 1)
                 recomputeProjections(
-                  s.copy(
+                  h.copy(
                     simState = recovered,
                     score = penalizedScore,
                     shotTrail = updatedTrail,
@@ -288,23 +285,28 @@ class GameViewModel : ViewModel() {
               break
             }
             SimulationOutcome.InCup -> {
-              val finalScore = currState.score?.copy(completed = true)
-              val prevBest = currState.bestScores[activeCourse.id]
-              val newBest =
-                if (finalScore != null && (prevBest == null || finalScore.strokes < prevBest)) {
-                  currState.bestScores + (activeCourse.id to finalScore.strokes)
-                } else {
-                  currState.bestScores
-                }
               _uiState.update { s ->
-                recomputeProjections(
-                  s.copy(
-                    simState = stepped,
-                    score = finalScore,
-                    bestScores = newBest,
-                    shotTrail = updatedTrail,
-                    statusBanner = null,
-                  ),
+                val h = s.activeHole
+                if (h == null || h.course.id != course.id) return@update s
+                val finalScore = h.score.copy(completed = true)
+                val prevBest = s.bestScores[course.id]
+                val newBest =
+                  if (prevBest == null || finalScore.strokes < prevBest) {
+                    s.bestScores + (course.id to finalScore.strokes)
+                  } else {
+                    s.bestScores
+                  }
+                s.copy(
+                  bestScores = newBest,
+                  activeHole =
+                    recomputeProjections(
+                      h.copy(
+                        simState = stepped,
+                        score = finalScore,
+                        shotTrail = updatedTrail,
+                        statusBanner = null,
+                      ),
+                    ),
                 )
               }
               break
@@ -314,45 +316,118 @@ class GameViewModel : ViewModel() {
       }
   }
 
-  private fun recomputeProjections(state: GameUiState): GameUiState {
-    val course = state.activeCourse ?: return state
-    val sim = state.simState ?: return state
-    val originH = sim.position.horizontalPart(course.dimension)
+  private inline fun updateActiveHole(transform: (HolePlayState) -> HolePlayState) {
+    _uiState.update { state ->
+      val current = state.activeHole ?: return@update state
+      state.copy(activeHole = transform(current))
+    }
+  }
+
+  private inline fun updateActiveHoleForCourse(
+    courseId: String,
+    transform: (HolePlayState) -> HolePlayState,
+  ) {
+    _uiState.update { state ->
+      val current = state.activeHole ?: return@update state
+      if (current.course.id != courseId) return@update state
+      state.copy(activeHole = transform(current))
+    }
+  }
+
+  private fun buildHolePlayState(
+    course: CourseDefinition,
+    simState: BallSimulationState,
+    aim: AimDirection,
+    selectedClub: Club,
+    powerFraction: Float,
+    shotTrail: List<VecN>,
+    score: HoleScoreState,
+    statusBanner: String?,
+  ): HolePlayState {
+    val (slice, preview, trailProj) =
+      computeProjections(
+        course = course,
+        simState = simState,
+        aim = aim,
+        selectedClub = selectedClub,
+        powerFraction = powerFraction,
+        shotTrail = shotTrail,
+        completed = score.completed,
+      )
+    return HolePlayState(
+      course = course,
+      viewMode = ViewMode.SliceView,
+      simState = simState,
+      sliceSample = slice,
+      aim = aim,
+      selectedClub = selectedClub,
+      powerFraction = powerFraction,
+      previewArc = preview,
+      shotTrail = shotTrail,
+      projectedTrail = trailProj,
+      score = score,
+      statusBanner = statusBanner,
+    )
+  }
+
+  private fun recomputeProjections(hole: HolePlayState): HolePlayState {
+    val (slice, preview, trailProj) =
+      computeProjections(
+        course = hole.course,
+        simState = hole.simState,
+        aim = hole.aim,
+        selectedClub = hole.selectedClub,
+        powerFraction = hole.powerFraction,
+        shotTrail = hole.shotTrail,
+        completed = hole.score.completed,
+      )
+    return hole.copy(
+      sliceSample = slice,
+      previewArc = preview,
+      projectedTrail = trailProj,
+    )
+  }
+
+  private fun computeProjections(
+    course: CourseDefinition,
+    simState: BallSimulationState,
+    aim: AimDirection,
+    selectedClub: Club,
+    powerFraction: Float,
+    shotTrail: List<VecN>,
+    completed: Boolean,
+  ): Triple<SliceSample, List<ProjectedTrailPoint>, List<ProjectedTrailPoint>> {
+    val originH = simState.position.horizontalPart(course.dimension)
     val slice =
       SliceSampler.sample(
         course = course,
         originHorizontal = originH,
-        ballPosition = sim.position,
-        aim = state.aim,
+        ballPosition = simState.position,
+        aim = aim,
       )
     val preview =
-      if (sim.outcome != SimulationOutcome.InFlight && !(state.score?.completed ?: false)) {
+      if (simState.outcome != SimulationOutcome.InFlight && !completed) {
         val shot =
-          state.selectedClub.toLaunchSpec(
-            aim = state.aim,
-            powerFraction = state.powerFraction,
-            lieSurface = sim.currentSurface,
+          selectedClub.toLaunchSpec(
+            aim = aim,
+            powerFraction = powerFraction,
+            lieSurface = simState.currentSurface,
             totalDimension = course.dimension,
           )
         val previewWorldPts =
           BallSimulator.previewArc(
             course = course,
-            fromPosition = sim.position,
+            fromPosition = simState.position,
             shot = shot,
             previewSeconds = if (course.dimension == 1) 0.55 else 0.72,
           )
-        SliceSampler.projectPoints(previewWorldPts, originH, state.aim, course.dimension)
+        SliceSampler.projectPoints(previewWorldPts, originH, aim, course.dimension)
       } else {
         emptyList()
       }
     val trailProj =
-      SliceSampler.projectPoints(state.shotTrail, originH, state.aim, course.dimension)
-
-    return state.copy(
-      sliceSample = slice,
-      previewArc = preview,
-      projectedTrail = trailProj,
-    )
+      SliceSampler.projectPoints(shotTrail, originH, aim, course.dimension)
+    return Triple(slice, preview, trailProj)
   }
 
   override fun onCleared() {

@@ -108,4 +108,42 @@ class BallSimulatorTest {
     val (overshot, _) = BallSimulator.simulateToRest(course, course.teePosition(), blazing)
     assertTrue("Blazing putt should overshoot cup at x=4, got ${overshot.position[0]}", overshot.position[0] > 6.0)
   }
+
+  @Test
+  fun ballSettlesOnModerateFairwaySlopeInsteadOfRollingBackToBottom() {
+    val course =
+      CourseDefinition(
+        id = "test_slope",
+        name = "Slope",
+        epithet = "2D",
+        dimension = 2,
+        par = 2,
+        teeHorizontal = VecN.of(0.0),
+        cupHorizontal = VecN.of(25.0),
+        terrain =
+          TerrainField(
+            horizontalDimension = 1,
+            defaultSurface = SurfaceKind.Fairway,
+            features =
+              listOf(
+                TerrainFeature.SmoothStepRise(
+                  axisIndex = 0,
+                  startCoord = 5.0,
+                  endCoord = 15.0,
+                  deltaHeight = 1.8,
+                ),
+              ),
+          ),
+        boundsMinHorizontal = VecN.of(-5.0),
+        boundsMaxHorizontal = VecN.of(35.0),
+      )
+
+    val shot = ShotLaunchSpec(AimDirection.fromSign1D(1), speed = 9.0, loftAngleRad = 0.0)
+    val (endState, _) = BallSimulator.simulateToRest(course, course.teePosition(), shot)
+    assertEquals(SimulationOutcome.AtRest, endState.outcome)
+    assertTrue(
+      "Expected ball to come to rest on the slope (x > 8.0), got ${endState.position}",
+      endState.position[0] > 8.0,
+    )
+  }
 }

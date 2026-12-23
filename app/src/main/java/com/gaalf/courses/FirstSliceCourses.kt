@@ -78,8 +78,8 @@ object FirstSliceCourses {
   fun hole2D(): CourseDefinition {
     val features =
       listOf(
-        TerrainFeature.SmoothStepRise(axisIndex = 0, startCoord = 8.0, endCoord = 18.0, deltaHeight = 2.4),
-        TerrainFeature.SmoothStepRise(axisIndex = 0, startCoord = 24.0, endCoord = 32.0, deltaHeight = 1.4),
+        TerrainFeature.SmoothStepRise(axisIndex = 0, startCoord = 6.0, endCoord = 16.0, deltaHeight = 1.8),
+        TerrainFeature.SmoothStepRise(axisIndex = 0, startCoord = 24.0, endCoord = 32.0, deltaHeight = 1.1),
         TerrainFeature.RadialMound(centerHorizontal = VecN.of(40.5), radius = 2.8, peakHeight = -1.6),
       )
     val zones =
@@ -92,9 +92,9 @@ object FirstSliceCourses {
       listOf(
         Obstacle.BoxObstacle(
           minHorizontal = VecN.of(20.5),
-          maxHorizontal = VecN.of(22.3),
+          maxHorizontal = VecN.of(22.0),
           minUp = 0.0,
-          maxUp = 6.0,
+          maxUp = 4.4,
           surface = SurfaceKind.StoneMonolith,
           label = "Sun Gate Pillar",
         ),

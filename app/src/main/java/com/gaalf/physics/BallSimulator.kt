@@ -40,9 +40,10 @@ object BallSimulator {
   const val SUBSTEP_DT = 1.0 / 120.0
   const val GRAVITY = 9.81
   const val BALL_RADIUS = 0.22
-  const val AIR_DRAG = 0.06
+  const val AIR_DRAG = 0.17
   const val MAX_CUP_CAPTURE_SPEED = 8.5
   const val REST_SPEED_THRESHOLD = 0.14
+  const val SLOPE_HOLD_SPEED_THRESHOLD = 0.24
   const val SETTLE_DURATION_SEC = 0.22
   const val MAX_FLIGHT_SECONDS = 18.0
 
@@ -229,7 +230,8 @@ object BallSimulator {
 
     // 2D and higher: full N-D gravity, air drag, terrain normal, and obstacle collisions.
     val gravityVec = VecN.axis(dim, dim - 1, -GRAVITY)
-    vel = (vel + gravityVec * dt) * exp(-AIR_DRAG * dt)
+    val airDragFactor = if (state.isAirborne) exp(-AIR_DRAG * dt) else 1.0
+    vel = (vel + gravityVec * dt) * airDragFactor
     pos += vel * dt
 
     // Resolve obstacle collisions first so monolith surfaces reflect cleanly.
@@ -288,12 +290,30 @@ object BallSimulator {
         airborne = true
       } else {
         // Roll along the terrain tangent plane.
+        // Note: gravityVec * dt was already added to vel above, so projecting out vDotN
+        // already applies 1x slopeAccel * dt along the tangent plane.
         if (vDotN < 0.0) {
           vel -= normal * vDotN
         }
         val slopeAccel = gravityVec - normal * (gravityVec dot normal)
-        vel += slopeAccel * dt
-        vel *= exp(-surface.rollingDrag * dt)
+        val slopeMag = slopeAccel.norm()
+        if (slopeMag > 1e-4) {
+          val normalG = abs(gravityVec dot normal)
+          val holdAccel = surface.slopeHoldFactor * normalG
+          if (slopeMag <= holdAccel && vel.norm() < SLOPE_HOLD_SPEED_THRESHOLD) {
+            vel = VecN.zero(dim)
+          } else {
+            val slopeDir = slopeAccel / slopeMag
+            val vAlongSlope = vel dot slopeDir
+            if (vAlongSlope > 0.0) {
+              val counter = minOf(vAlongSlope, holdAccel * dt)
+              vel -= slopeDir * counter
+            }
+            vel *= exp(-surface.rollingDrag * dt)
+          }
+        } else {
+          vel *= exp(-surface.rollingDrag * dt)
+        }
         airborne = false
       }
     }
